@@ -8,7 +8,7 @@
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;overflow:hidden;background:#050510;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 canvas{display:block;position:fixed;top:0;left:0}
-#hint{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.25);font-size:13px;z-index:5;pointer-events:none;letter-spacing:.12em;font-family:Georgia,'Times New Roman',serif;transition:opacity .6s}
+#hint{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.25);font-size:13px;z-index:5;pointer-events:none;letter-spacing:.12em;font-family:Georgia,'Times New Roman',serif;transition:opacity .5s}
 </style>
 </head>
 <body>
@@ -19,66 +19,47 @@ canvas{display:block;position:fixed;top:0;left:0}
 const c=document.getElementById('c');
 const ctx=c.getContext('2d');
 const hint=document.getElementById('hint');
-let W,H,cx,cy;
-let phase='fireworks'; // fireworks|transition|heart
-let phaseTimer=0;
-let particles=[],rockets=[],sparkles=[];
-let heartAlpha=0,heartScale=0,textAlpha=0;
-let heartPulse=0;
-let bgStars=[];
-let TOTAL_FIREWORK_TIME=5500;
-let TRANSITION_TIME=1200;
-
-function resize(){
-  W=c.width=innerWidth;
-  H=c.height=innerHeight;
-  cx=W/2; cy=H/2-H*.04;
-  bgStars=[];
-  for(let i=Math.floor(W*H/600);i--;){
-    bgStars.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.4+.2,a:Math.random()*.5+.15,s:Math.random()*.015+.004,p:Math.random()*6.28});
-  }
-}
-
-//============= COLORS =============
+let W,H;
+let phase,phaseTimer,totalElapsed;
+let particles,rockets,bgStars,orbitParticles;
+let heartAlpha,heartScale,textAlpha,heartPulse;
+const FIREWORK_DURATION=3000;
+const TRANSITION_DURATION=600;
+const HEART_APPEAR_DURATION=1200;
 const PALETTES=[
-  {h:10,s:90,l:55},  // red-orange
-  {h:340,s:95,l:55}, // hot pink
-  {h:50,s:100,l:55}, // gold
-  {h:200,s:85,l:55}, // cyan
-  {h:280,s:80,l:55}, // purple
-  {h:160,s:70,l:55}, // emerald
-  {h:20,s:95,l:60},  // orange
-  {h:310,s:75,l:55}, // magenta
+  {h:10,s:90,l:55},{h:342,s:95,l:55},{h:48,s:100,l:55},
+  {h:195,s:85,l:55},{h:275,s:80,l:55},{h:158,s:68,l:55},
+  {h:22,s:95,l:58},{h:315,s:78,l:55}
 ];
+
 function hsl(h,s,l,a){return`hsla(${h},${s}%,${l}%,${a})`}
 
-//============= PARTICLE =============
+function resize(){
+  W=c.width=innerWidth;H=c.height=innerHeight;
+  bgStars=[];for(let i=Math.floor(W*H/600);i--;)
+    bgStars.push({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.3+.2,a:Math.random()*.45+.1,s:Math.random()*.014+.003,p:Math.random()*6.28});
+}
+
+//============= PARTICLE (fireworks) =============
 class Particle{
   constructor(x,y,hue,vx,vy,life,size,type){
     this.x=x;this.y=y;this.hue=hue;this.vx=vx;this.vy=vy;
     this.life=life;this.maxLife=life;this.size=size||(Math.random()*2.5+1.5);
-    this.type=type||'normal'; // normal|sparkle|trail
-    this.gravity=.04;this.friction=.985;this.decay=.016;
-    this.trail=[];this.maxTrail=type==='sparkle'?4:10;
-    this.alpha=1;
+    this.type=type||'normal';this.gravity=.04;this.friction=.985;this.decay=.016;
+    this.trail=[];this.maxTrail=type==='sparkle'?3:9;this.alpha=1;
   }
   update(){
     if(this.type!=='sparkle'){
       this.trail.push({x:this.x,y:this.y,a:this.life/this.maxLife});
       if(this.trail.length>this.maxTrail)this.trail.shift();
     }
-    this.vx*=this.friction;
-    this.vy*=this.friction;
-    this.vy+=this.gravity;
+    this.vx*=this.friction;this.vy*=this.friction;this.vy+=this.gravity;
     this.x+=this.vx;this.y+=this.vy;
     this.life-=this.decay*60;
-    this.alpha=Math.max(0,this.life/this.maxLife);
-    if(this.type==='sparkle')this.alpha=Math.max(0,Math.min(1,this.life/this.maxLife*2));
+    this.alpha=Math.max(0,this.type==='sparkle'?Math.min(1,this.life/this.maxLife*2):this.life/this.maxLife);
   }
   draw(ctx){
-    if(this.alpha<=0)return;
-    const a=this.alpha;
-    // Trail
+    if(this.alpha<=0)return;const a=this.alpha;
     if(this.trail.length>1&&this.type!=='sparkle'){
       for(let i=1;i<this.trail.length;i++){
         const t=this.trail[i],ta=(i/this.trail.length)*a*.35;
@@ -86,17 +67,15 @@ class Particle{
         ctx.fillStyle=hsl(this.hue,80,60,ta);ctx.fill();
       }
     }
-    // Main particle
     const glow=this.type==='sparkle'?this.size*3:this.size*2.5;
     if(a>.15){
-      const grad=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,glow);
-      grad.addColorStop(0,hsl(this.hue,90,65,a*.8));
-      grad.addColorStop(.4,hsl(this.hue,80,50,a*.25));
-      grad.addColorStop(1,hsl(this.hue,70,40,0));
+      const g=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,glow);
+      g.addColorStop(0,hsl(this.hue,90,65,a*.8));
+      g.addColorStop(.4,hsl(this.hue,80,50,a*.25));
+      g.addColorStop(1,hsl(this.hue,70,40,0));
       ctx.beginPath();ctx.arc(this.x,this.y,glow,0,6.28);
-      ctx.fillStyle=grad;ctx.fill();
+      ctx.fillStyle=g;ctx.fill();
     }
-    // Core
     ctx.beginPath();ctx.arc(this.x,this.y,this.size,0,6.28);
     ctx.fillStyle=hsl(this.hue,this.type==='sparkle'?20:70,this.type==='sparkle'?95:75,a);
     ctx.fill();
@@ -106,285 +85,247 @@ class Particle{
 //============= ROCKET =============
 class Rocket{
   constructor(x,y,targetY,hue){
-    this.x=x;this.y=y;this.sx=x;this.sy=y;this.targetY=targetY;this.hue=hue;
+    this.x=x;this.y=y;this.targetY=targetY;this.hue=hue;
     this.vy=-(Math.random()*3+9);this.vx=(Math.random()-.5)*1.2;
-    this.alive=true;this.trail=[];this.age=0;
-    this.sparkTimer=0;
+    this.alive=true;this.trail=[];this.sparkTimer=0;
   }
   update(){
-    this.age++;
-    this.trail.push({x:this.x,y:this.y});
-    if(this.trail.length>25)this.trail.shift();
-    // Emit trail sparkles
-    this.sparkTimer++;
-    if(this.sparkTimer>2){
-      this.sparkTimer=0;
-      particles.push(new Particle(this.x,this.y,this.hue,(Math.random()-.5)*.5,Math.random()*1.5+.5,12+Math.random()*10,Math.random()*1.2+.5,'trail'));
-    }
-    this.x+=this.vx;this.y+=this.vy;
-    this.vy+=.015;
+    this.trail.push({x:this.x,y:this.y});if(this.trail.length>22)this.trail.shift();
+    this.sparkTimer++;if(this.sparkTimer>2){this.sparkTimer=0;
+      particles.push(new Particle(this.x,this.y,this.hue,(Math.random()-.5)*.5,Math.random()*1.5+.5,10+Math.random()*10,Math.random()*1.2+.5,'trail'));}
+    this.x+=this.vx;this.y+=this.vy;this.vy+=.015;
     if(this.y<=this.targetY){this.explode();this.alive=false;}
   }
   explode(){
-    const {x,y,hue}=this;
-    const count=160+Math.floor(Math.random()*80);
-    const hVar=Math.random()*30-15;
-    // Main burst
+    const{x,y,hue}=this;const hVar=Math.random()*30-15;const count=170+Math.floor(Math.random()*70);
     for(let i=0;i<count;i++){
       const angle=(6.28*i)/count+(Math.random()-.5)*.4;
-      const speed=Math.random()*6+3;
-      const life=40+Math.random()*55;
-      const sz=Math.random()*3+1.5;
-      particles.push(new Particle(x,y,(hue+hVar+360)%360,
-        Math.cos(angle)*speed,Math.sin(angle)*speed,life,sz,'normal'));
+      const speed=Math.random()*6+3;const life=40+Math.random()*55;
+      particles.push(new Particle(x,y,(hue+hVar+360)%360,Math.cos(angle)*speed,Math.sin(angle)*speed,life,Math.random()*3+1.5,'normal'));
     }
-    // Inner bright sparkles
-    for(let i=0;i<35;i++){
-      const angle=Math.random()*6.28;
-      const speed=Math.random()*3+1;
-      particles.push(new Particle(x,y,(hue+20)%360,
-        Math.cos(angle)*speed,Math.sin(angle)*speed,25+Math.random()*20,Math.random()*1.2+.4,'sparkle'));
-    }
-    // White/golden center sparkles
-    for(let i=0;i<20;i++){
-      const angle=Math.random()*6.28;
-      const speed=Math.random()*2+.5;
-      particles.push(new Particle(x,y,50+Math.random()*15,
-        Math.cos(angle)*speed,Math.sin(angle)*speed,18+Math.random()*15,Math.random()*1.5+.5,'sparkle'));
-    }
-    // Second ring (slightly delayed burst for depth)
-    for(let i=0;i<30;i++){
-      const angle=Math.random()*6.28;
-      const speed=Math.random()*8+5;
-      particles.push(new Particle(x,y,(hue+hVar+360+180)%360,
-        Math.cos(angle)*speed,Math.sin(angle)*speed,35+Math.random()*35,Math.random()*2+1,'normal'));
-    }
+    for(let i=0;i<40;i++){const a=Math.random()*6.28;const s=Math.random()*3+1;
+      particles.push(new Particle(x,y,(hue+20)%360,Math.cos(a)*s,Math.sin(a)*s,22+Math.random()*18,Math.random()*1.2+.4,'sparkle'));}
+    for(let i=0;i<22;i++){const a=Math.random()*6.28;const s=Math.random()*2+.5;
+      particles.push(new Particle(x,y,50+Math.random()*15,Math.cos(a)*s,Math.sin(a)*s,16+Math.random()*14,Math.random()*1.5+.5,'sparkle'));}
+    for(let i=0;i<30;i++){const a=Math.random()*6.28;const s=Math.random()*8+5;
+      particles.push(new Particle(x,y,(hue+hVar+360+180)%360,Math.cos(a)*s,Math.sin(a)*s,35+Math.random()*35,Math.random()*2+1,'normal'));}
   }
   draw(ctx){
-    // Trail
     for(let i=0;i<this.trail.length;i++){
-      const t=this.trail[i],ratio=i/this.trail.length;
-      const sz=2+ratio*2.5;
+      const t=this.trail[i],ratio=i/this.trail.length,sz=2+ratio*2.5;
       ctx.beginPath();ctx.arc(t.x,t.y,sz,0,6.28);
       ctx.fillStyle=hsl(this.hue,80,50+ratio*30,ratio*.7);ctx.fill();
     }
-    // Rocket head glow
-    const glowGrad=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,12);
-    glowGrad.addColorStop(0,hsl(this.hue,90,85,.9));
-    glowGrad.addColorStop(.3,hsl(this.hue,80,60,.5));
-    glowGrad.addColorStop(1,hsl(this.hue,70,40,0));
-    ctx.beginPath();ctx.arc(this.x,this.y,12,0,6.28);
-    ctx.fillStyle=glowGrad;ctx.fill();
-    // Bright core
-    ctx.beginPath();ctx.arc(this.x,this.y,2.5,0,6.28);
-    ctx.fillStyle='#fff';ctx.fill();
+    const g=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,14);
+    g.addColorStop(0,hsl(this.hue,90,85,.9));g.addColorStop(.25,hsl(this.hue,80,60,.5));
+    g.addColorStop(1,hsl(this.hue,70,40,0));
+    ctx.beginPath();ctx.arc(this.x,this.y,14,0,6.28);ctx.fillStyle=g;ctx.fill();
+    ctx.beginPath();ctx.arc(this.x,this.y,2.5,0,6.28);ctx.fillStyle='#fff';ctx.fill();
   }
 }
 
-//============= HEART DRAWING =============
-function heartPath(ctx,cx,cy,s){
+//============= BEZIER HEART (premium shape) =============
+function bezierHeart(ctx,x,y,s){
+  // Classic smooth bezier heart - much prettier than parametric
+  const sx=s*0.035,sy=s*0.035;
   ctx.beginPath();
-  const steps=120;
-  for(let i=0;i<=steps;i++){
-    const t=(i/steps)*6.28;
-    const x=cx+16*Math.pow(Math.sin(t),3)*s;
-    const y=cy-(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))*s;
-    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  }
+  ctx.moveTo(x,y-sy*8);
+  // Left lobe
+  ctx.bezierCurveTo(x-sx*28,y-sy*38, x-sx*48,y-sy*12, x-sx*24,y+sy*18);
+  // Left bottom curve
+  ctx.bezierCurveTo(x-sx*8,y+sy*34, x-sx*2,y+sy*22, x,y+sy*42);
+  // Right bottom curve
+  ctx.bezierCurveTo(x+sx*2,y+sy*22, x+sx*8,y+sy*34, x+sx*24,y+sy*18);
+  // Right lobe
+  ctx.bezierCurveTo(x+sx*48,y-sy*12, x+sx*28,y-sy*38, x,y-sy*8);
   ctx.closePath();
 }
 
-function drawHeart(ctx,cx,cy,s,alpha,pulse){
+function drawHeart(ctx,x,y,s,alpha,pulse){
+  ctx.save();ctx.globalAlpha=alpha;
+  const pulseS=1+pulse*.04;
+
+  // === Outer glow (4 layers) ===
+  for(let i=4;i>=0;i--){
+    const gs=s*pulseS+i*s*.06;
+    const ga=(.04+i*.015)*alpha*(1+pulse*.4);
+    bezierHeart(ctx,x,y,gs*s*.027?gs:gs);
+    const g=ctx.createRadialGradient(x,y-s*.07,0,x,y,gs);
+    g.addColorStop(0,`rgba(255,40,90,${ga*3.5})`);
+    g.addColorStop(.4,`rgba(255,15,70,${ga})`);
+    g.addColorStop(1,'rgba(255,0,50,0)');
+    ctx.fillStyle=g;ctx.fill();
+  }
+
+  // === Heart body with rich gradient ===
+  const hs=s*pulseS;
+  bezierHeart(ctx,x,y,hs);
+  const bodyGrad=ctx.createLinearGradient(x-hs*.35,y-hs*.5,x+hs*.35,y+hs*.45);
+  bodyGrad.addColorStop(0,'#ff1a40');
+  bodyGrad.addColorStop(.25,'#ff2d55');
+  bodyGrad.addColorStop(.45,'#ff4d6d');
+  bodyGrad.addColorStop(.6,'#ff3355');
+  bodyGrad.addColorStop(.8,'#e6003c');
+  bodyGrad.addColorStop(1,'#b3002d');
+  ctx.fillStyle=bodyGrad;ctx.fill();
+
+  // === 3D highlight (upper-left area) ===
   ctx.save();
-  ctx.globalAlpha=alpha;
+  bezierHeart(ctx,x,y,hs);
+  ctx.clip();
+  const hlGrad=ctx.createLinearGradient(x-hs*.35,y-hs*.35,x+hs*.05,y+hs*.15);
+  hlGrad.addColorStop(0,'rgba(255,255,255,.18)');
+  hlGrad.addColorStop(.3,'rgba(255,255,255,.06)');
+  hlGrad.addColorStop(.6,'rgba(255,255,255,0)');
+  hlGrad.addColorStop(1,'rgba(0,0,0,.08)');
+  ctx.fillStyle=hlGrad;ctx.fillRect(x-hs*.6,y-hs*.6,hs*1.3,hs*1.4);
+  ctx.restore();
 
-  // Outer glow (multiple layers)
-  for(let i=3;i>=0;i--){
-    const glowS=s+i*.08*s;
-    const glowAlpha=(.06+i*.02)*alpha*(1+pulse*.3);
-    heartPath(ctx,cx,cy,glowS);
-    const gGrad=ctx.createRadialGradient(cx,cy,0,cx,cy,glowS);
-    gGrad.addColorStop(0,`rgba(255,60,100,${glowAlpha*3})`);
-    gGrad.addColorStop(.5,`rgba(255,20,80,${glowAlpha})`);
-    gGrad.addColorStop(1,'rgba(255,10,60,0)');
-    ctx.fillStyle=gGrad;ctx.fill();
-  }
+  // === Specular shine spot ===
+  const shineX=x-hs*.22,shineY=y-hs*.28,shineR=Math.min(W,H)*.007;
+  const shineGrad=ctx.createRadialGradient(shineX,shineY,0,shineX,shineY,shineR*2);
+  shineGrad.addColorStop(0,'rgba(255,255,255,.4)');
+  shineGrad.addColorStop(.4,'rgba(255,255,255,.12)');
+  shineGrad.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.beginPath();ctx.arc(shineX,shineY,shineR*2,0,6.28);
+  ctx.fillStyle=shineGrad;ctx.fill();
 
-  // Heart body with gradient
-  heartPath(ctx,cx,cy,s);
-  const hGrad=ctx.createLinearGradient(cx-s*.7,cy-s*.7,cx+s*.7,cy+s*.7);
-  hGrad.addColorStop(0,'#ff1a4d');
-  hGrad.addColorStop(.3,'#ff3366');
-  hGrad.addColorStop(.5,'#ff4d79');
-  hGrad.addColorStop(.7,'#ff1a4d');
-  hGrad.addColorStop(1,'#cc0033');
-  ctx.fillStyle=hGrad;ctx.fill();
+  // === Edge contour (subtle outline) ===
+  bezierHeart(ctx,x,y,hs);
+  ctx.strokeStyle=`rgba(255,180,200,${alpha*.12})`;
+  ctx.lineWidth=Math.min(W,H)*.001;ctx.stroke();
 
-  // Inner highlight
-  heartPath(ctx,cx-s*.08,cy-s*.15,s*.55);
-  const hlGrad=ctx.createLinearGradient(cx-s*.3,cy-s*.4,cx+s*.1,cy+s*.1);
-  hlGrad.addColorStop(0,'rgba(255,255,255,.2)');
-  hlGrad.addColorStop(1,'rgba(255,255,255,0)');
-  ctx.fillStyle=hlGrad;ctx.fill();
-
-  // Shine spot
-  ctx.beginPath();ctx.ellipse(cx-s*.25,cy-s*.3,s*.12,s*.06,-.5,0,6.28);
-  ctx.fillStyle='rgba(255,255,255,.35)';ctx.fill();
-
-  // Text on heart
-  if(alpha>.05){
-    const fontSize=Math.max(16,s*.35);
-    ctx.font=`900 ${fontSize}px Georgia,"Times New Roman",serif`;
-    ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.fillStyle=`rgba(255,255,255,${alpha})`;
-    // Text glow
-    ctx.shadowColor='rgba(255,200,220,.8)';
-    ctx.shadowBlur=fontSize*.4;
-    ctx.fillText('Acell',cx,cy+s*.04);
-    ctx.shadowBlur=0;
-    // Brighter overlay text
-    ctx.fillStyle=`rgba(255,255,255,${alpha*.85})`;
-    ctx.fillText('Acell',cx,cy+s*.04);
-  }
-
+  // === "Acell" text embedded in the heart ===
+  const fontSize=Math.max(14,hs*.21);
+  ctx.font=`900 ${fontSize}px Georgia,"Times New Roman","STSong",serif`;
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  // Shadow for depth
+  ctx.fillStyle=`rgba(120,0,30,${alpha*.5})`;
+  ctx.fillText('Acell',x+1,y+hs*.06+1);
+  // Glow
+  ctx.shadowColor='rgba(255,200,220,.7)';
+  ctx.shadowBlur=fontSize*.35;
+  ctx.fillStyle=`rgba(255,255,255,${alpha*.95})`;
+  ctx.fillText('Acell',x,y+hs*.06);
+  ctx.shadowBlur=0;
+  // Crisp overlay
+  ctx.fillStyle=`rgba(255,255,255,${alpha*.9})`;
+  ctx.fillText('Acell',x,y+hs*.06);
   ctx.restore();
 }
 
-//============= SCENE =============
-let autoFireTimer=0;
-let lastFireworkTime=0;
-let fireworkEndTime=0;
-let totalElapsed=0;
+//============= ORBIT PARTICLE (floating around heart) =============
+class OrbitParticle{
+  constructor(x,y){this.baseX=x;this.baseY=y;this.angle=Math.random()*6.28;
+    this.dist=Math.random()*Math.min(W,H)*.08+Math.min(W,H)*.12;
+    this.speed=(Math.random()-.5)*.004;this.size=Math.random()*1.6+.6;
+    this.alpha=Math.random()*.6+.2;this.twinkle=Math.random()*6.28;}
+  update(alphaMul){this.angle+=this.speed;this.twinkle+=.03;
+    this.x=this.baseX+Math.cos(this.angle)*this.dist;
+    this.y=this.baseY+Math.sin(this.angle)*this.dist*.7;}
+  draw(ctx,alphaMul){
+    const a=this.alpha*alphaMul*(.6+.4*Math.sin(this.twinkle));
+    if(a<.02)return;
+    ctx.beginPath();ctx.arc(this.x,this.y,this.size,0,6.28);
+    ctx.fillStyle=`rgba(255,150,180,${a})`;ctx.fill();
+    const g=ctx.createRadialGradient(this.x,this.y,0,this.x,this.y,this.size*3);
+    g.addColorStop(0,`rgba(255,180,200,${a*.5})`);
+    g.addColorStop(1,'rgba(255,100,150,0)');
+    ctx.beginPath();ctx.arc(this.x,this.y,this.size*3,0,6.28);
+    ctx.fillStyle=g;ctx.fill();
+  }
+}
 
+//============= SCENE STATE =============
 function reset(){
-  particles=[];rockets=[];sparkles=[];
-  heartAlpha=0;heartScale=0;textAlpha=0;heartPulse=0;
-  phase='fireworks';phaseTimer=0;autoFireTimer=0;totalElapsed=0;
-  lastFireworkTime=0;fireworkEndTime=0;
+  particles=[];rockets=[];orbitParticles=[];
+  heartAlpha=0;heartScale=0;heartPulse=0;
+  phase='fireworks';phaseTimer=0;totalElapsed=0;
   hint.style.opacity='1';
-  // Launch initial fireworks
-  for(let i=0;i<4;i++)setTimeout(()=>launchRandom(),i*180);
+  for(let i=0;i<3;i++)setTimeout(()=>launchRandom(),i*150);
 }
-
 function launchRandom(){
-  const x=W*.15+Math.random()*W*.7;
-  const y=H;
-  const targetY=H*.08+Math.random()*H*.35;
+  const x=W*.15+Math.random()*W*.7,targetY=H*.08+Math.random()*H*.35;
   const hue=PALETTES[Math.floor(Math.random()*PALETTES.length)].h;
-  rockets.push(new Rocket(x,y,targetY,hue));
+  rockets.push(new Rocket(x,H,targetY,hue));
 }
-
 function launchMultiple(n){
-  for(let i=0;i<n;i++)setTimeout(()=>launchRandom(),i*150+Math.random()*100);
+  for(let i=0;i<n;i++)setTimeout(()=>launchRandom(),i*120+Math.random()*80);
 }
 
+let autoTimer=0,autoInterval=350;
+//============= MAIN LOOP =============
 function animate(ts){
   requestAnimationFrame(animate);
   totalElapsed+=16.67;
+  ctx.fillStyle='rgba(5,5,16,.28)';ctx.fillRect(0,0,W,H);
 
-  // Clear with trail
-  ctx.fillStyle='rgba(5,5,16,.28)';
-  ctx.fillRect(0,0,W,H);
+  // Stars
+  for(const s of bgStars){s.p+=s.s;const a=s.a*(.5+.5*Math.sin(s.p));
+    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.28);ctx.fillStyle=`rgba(180,190,255,${a})`;ctx.fill();}
 
-  // Background stars
-  for(const s of bgStars){
-    s.p+=s.s;
-    const a=s.a*(.5+.5*Math.sin(s.p));
-    ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.28);
-    ctx.fillStyle=`rgba(180,190,255,${a})`;ctx.fill();
-  }
-
+  //=== FIREWORKS PHASE ===
   if(phase==='fireworks'){
-    // Auto-launch fireworks
-    autoFireTimer+=16.67;
-    if(totalElapsed<TOTAL_FIREWORK_TIME){
-      const interval=totalElapsed<1500?400:totalElapsed<3500?550:750;
-      if(autoFireTimer>interval){
-        autoFireTimer=0;
-        launchMultiple(1+Math.floor(Math.random()*2));
-      }
+    autoTimer+=16.67;
+    if(totalElapsed<FIREWORK_DURATION-200){
+      if(autoTimer>autoInterval){autoTimer=0;
+        autoInterval=totalElapsed<800?300:totalElapsed<1800?420:550;
+        launchMultiple(1+Math.floor(Math.random()*2));}
     }
-    // Stop launching new fireworks after time
-    if(totalElapsed>=TOTAL_FIREWORK_TIME&&rockets.length===0){
-      // Wait for existing particles to fade
-      const visible=particles.filter(p=>p.alpha>.05).length;
-      if(visible<30||totalElapsed>TOTAL_FIREWORK_TIME+800){
-        phase='transition';
-        phaseTimer=0;
+    if(totalElapsed>=FIREWORK_DURATION&&rockets.length===0){
+      const vis=particles.filter(p=>p.alpha>.05).length;
+      if(vis<25||totalElapsed>FIREWORK_DURATION+600){
+        phase='transition';phaseTimer=0;
+        orbitParticles=[];for(let i=0;i<30;i++)
+          orbitParticles.push(new OrbitParticle(W/2,H/2-H*.04));
       }
     }
   }
 
+  //=== TRANSITION ===
   if(phase==='transition'){
     phaseTimer+=16.67;
-    // Fade out remaining particles
-    for(const p of particles){p.life-=.03*60;p.alpha=Math.max(0,p.life/p.maxLife);}
-    // After transition, show heart
-    if(phaseTimer>TRANSITION_TIME){
-      phase='heart';
-      phaseTimer=0;
-    }
+    for(const p of particles){p.life-=.04*60;p.alpha=Math.max(0,p.life/p.maxLife);}
+    if(phaseTimer>TRANSITION_DURATION){phase='heart';phaseTimer=0;}
   }
 
+  //=== HEART PHASE ===
   if(phase==='heart'){
     phaseTimer+=16.67;
-    // Smooth heart appearance
-    const appearDuration=800;
-    const progress=Math.min(1,phaseTimer/appearDuration);
-    // Ease out cubic
-    const ease=1-Math.pow(1-progress,3);
+    const prog=Math.min(1,phaseTimer/HEART_APPEAR_DURATION);
+    // Elastic ease-out for smooth, natural feel
+    const c4=2*3.14159/3;
+    const ease=prog===0?0:prog===1?1:Math.pow(2,-10*prog)*Math.sin((prog*10-.75)*c4)+1;
     heartAlpha=Math.min(1,ease);
-    heartScale=.85+.15*ease;
-    heartPulse=progress>=1?Math.sin(phaseTimer*.002)*.03:0;
-
-    // Floating ambient particles around heart
-    if(progress>=.5&&Math.random()<.3){
-      const angle=Math.random()*6.28;
-      const dist=Math.min(W,H)*.16+Math.random()*Math.min(W,H)*.08;
-      const px=cx+Math.cos(angle)*dist;
-      const py=cy+Math.sin(angle)*dist;
-      particles.push(new Particle(px,py,340+Math.random()*30,0,0,60+Math.random()*80,Math.random()*2+1,'sparkle'));
-    }
+    heartScale=.88+.12*ease;
+    heartPulse=prog>=1?Math.sin(phaseTimer*.0015)*.025:0;
+    const alphaMul=Math.max(0,(heartAlpha-.2)/.8);
+    for(const op of orbitParticles){op.update(alphaMul);op.draw(ctx,alphaMul);}
+    if(alphaMul>.6)hint.style.opacity='0';
   }
 
-  // Update & draw rockets
-  for(const r of rockets)r.update();
-  rockets=rockets.filter(r=>r.alive);
+  // Draw rockets
+  for(const r of rockets)r.update();rockets=rockets.filter(r=>r.alive);
   for(const r of rockets)r.draw(ctx);
 
-  // Update & draw particles
-  for(const p of particles)p.update();
-  particles=particles.filter(p=>p.alpha>.005);
+  // Draw particles
+  for(const p of particles)p.update();particles=particles.filter(p=>p.alpha>.005);
   for(const p of particles)p.draw(ctx);
 
   // Draw heart
-  if(phase==='heart'||phase==='transition'){
-    const transitionAlpha=phase==='transition'?Math.max(0,(phaseTimer-TRANSITION_TIME*.3)/TRANSITION_TIME):heartAlpha;
-    if(transitionAlpha>.01){
-      const s=Math.min(W,H)*.02*heartScale;
-      drawHeart(ctx,cx,cy,s,phase==='heart'?heartAlpha:transitionAlpha*.3,phase==='heart'?heartPulse:0);
-    }
+  if((phase==='heart'||phase==='transition')&&heartAlpha>.005){
+    const s=Math.min(W,H)*.22*heartScale;
+    const a=phase==='heart'?heartAlpha:Math.max(0,(phaseTimer-TRANSITION_DURATION*.2)/TRANSITION_DURATION*.3);
+    drawHeart(ctx,W/2,H/2-H*.04,s,a,phase==='heart'?heartPulse:0);
   }
-
-  // Hide hint when heart appears
-  if(phase==='heart'&&heartAlpha>.5)hint.style.opacity='0';
 }
 
-// Click handler: full restart
-c.addEventListener('click',()=>{
-  if(phase==='heart'){
-    reset();
-  }
-});
-c.addEventListener('touchstart',e=>{
-  e.preventDefault();
-  if(phase==='heart')reset();
-});
+// Click → full replay
+c.addEventListener('click',()=>{if(phase==='heart')reset();});
+c.addEventListener('touchstart',e=>{e.preventDefault();if(phase==='heart')reset();});
 
-resize();
-window.addEventListener('resize',resize);
-reset();
-requestAnimationFrame(animate);
+resize();window.addEventListener('resize',resize);
+reset();requestAnimationFrame(animate);
 })();
 </script>
 </body>
